@@ -1,0 +1,44 @@
+name: OSS Verification Gate
+
+on:
+  push:
+    branches: [main, "release/*"]
+  pull_request:
+
+jobs:
+  verify-oss:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check workspace presence
+        id: ws
+        shell: pwsh
+        run: |
+          $hasApp = (Test-Path "apps/desktop/package.json") -and (Test-Path "Cargo.toml")
+          "has_app=$($hasApp.ToString().ToLower())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.ws.outputs.has_app == 'true'
+        with:
+          components: rustfmt, clippy
+      - uses: actions/setup-node@v4
+        if: steps.ws.outputs.has_app == 'true'
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Verify Frontend OSS Build & Public-Strip Gate
+        if: steps.ws.outputs.has_app == 'true'
+        working-directory: apps/desktop
+        env:
+          VITE_ADMIN_UI: "0"
+        run: |
+          npm ci
+          npm run build
+          npm test -- --run
+      - name: Verify Rust OSS Gate (no admin-ui)
+        if: steps.ws.outputs.has_app == 'true'
+        shell: pwsh
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets --no-default-features -- -D warnings
+          cargo test --workspace --no-default-features
